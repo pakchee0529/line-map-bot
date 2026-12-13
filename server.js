@@ -266,6 +266,7 @@ function cardForSearchResult(result) {
         { connectPoints: Boolean(spanUrl) },
       )
       : '',
+    candidates: !result.found ? result.suggestionDetails.slice(0, 5).map((item) => item.name) : [],
     suggestionText: !result.found && result.suggestionDetails.length
       ? result.suggestionDetails[0].name
       : '',
