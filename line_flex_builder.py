@@ -82,6 +82,59 @@ def _text_row(label: object, value: object) -> dict[str, Any]:
     }
 
 
+def _build_annotations(card: dict[str, Any]) -> list[dict[str, Any]]:
+    contents: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for key, prefix, style in (
+        ("warnings", "注意　", {"size": "sm", "weight": "bold", "color": "#A32020"}),
+        ("notes", "", {"size": "xs", "color": "#5B6678"}),
+    ):
+        items = card.get(key) or []
+        if isinstance(items, str):
+            items = [items]
+        for item in items:
+            text = str(item).strip() if item is not None else ""
+            if not text or text in seen:
+                continue
+            seen.add(text)
+            contents.append(
+                {
+                    "type": "text",
+                    "text": _clip(prefix + text, 120),
+                    "wrap": True,
+                    "margin": "sm",
+                    **style,
+                }
+            )
+            if len(contents) == 3:
+                return contents
+    return contents
+
+
+def _suggested(card: dict[str, Any]) -> str:
+    value=card.get('suggestion_text')
+    if not isinstance(value,str) or not value.isprintable():return ''
+    value=value.strip()
+    return value if len(value.encode('utf-16-le'))<=600 else ''
+
+
+def _choices(card: dict[str, Any]) -> list[str]:
+    names = []
+    suggested = _suggested(card)
+    candidates = card.get("candidates")
+    if isinstance(candidates, list) and card.get("status") in ("unresolved", "partial"):
+        for value in [suggested, *candidates]:
+            if not isinstance(value, str) or not value.strip() or not value.isprintable():
+                continue
+            name = value.strip()
+            if len(name.encode('utf-16-le')) > 40 or name in names:
+                continue
+            names.append(name)
+            if len(names) == 3:
+                break
+    return names if len(names)>=2 and names[0]==str(suggested).strip() else []
+
+
 def _build_body(card: dict[str, Any]) -> dict[str, Any]:
     theme = _theme(str(card.get("status") or ""))
     contents: list[dict[str, Any]] = [
@@ -117,15 +170,17 @@ def _build_body(card: dict[str, Any]) -> dict[str, Any]:
         if isinstance(row, dict):
             contents.append(_text_row(row.get("label"), row.get("value")))
 
-    notes = [
-        str(item)
-        for item in [
-            *list(card.get("notes") or []),
-            *list(card.get("warnings") or []),
-        ]
-        if str(item)
-    ][:3]
-    if notes:
+    annotations = _build_annotations(card)
+    suggested=_suggested(card)
+    separate=not _https_url(card.get('secondary_url'))
+    names=_choices(card)
+    if card.get('status') in ('unresolved','partial') and suggested and separate and not names:
+        contents.append({"type":"text", "text":"候補　"+suggested,
+                         "size":"sm", "color":"#15594e", "wrap":True, "margin":"md"})
+    elif suggested and separate and names:
+        contents.append({"type":"text", "text":f"候補 {len(names)}件　名前を選んで再検索",
+                         "size":"sm", "color":"#15594e", "weight":"bold","wrap":True, "margin":"md"})
+    if annotations:
         contents.append(
             {
                 "type": "separator",
@@ -133,17 +188,7 @@ def _build_body(card: dict[str, Any]) -> dict[str, Any]:
                 "color": "#D8E1EC",
             }
         )
-        contents.extend(
-            {
-                "type": "text",
-                "text": _clip(note, 120),
-                "size": "xs",
-                "color": "#5B6678",
-                "wrap": True,
-                "margin": "sm",
-            }
-            for note in notes
-        )
+        contents.extend(annotations)
     return {
         "type": "box",
         "layout": "vertical",
@@ -187,19 +232,21 @@ def _build_footer(card: dict[str, Any]) -> dict[str, Any] | None:
                 },
             }
         )
-    elif card.get("suggestion_text"):
-        contents.append(
-            {
-                "type": "button",
-                "style": "link",
-                "height": "sm",
-                "action": {
-                    "type": "message",
-                    "label": "候補を検索",
-                    "text": _clip(card.get("suggestion_text"), 300),
-                },
-            }
-        )
+    elif _suggested(card):
+        # Keep the exact pole name in the outgoing query. Truncated labels can hide
+        # the branch number that distinguishes two otherwise identical candidates.
+        suggested = _suggested(card)
+        names = _choices(card)
+        if names:
+            contents.extend({
+                "type": "button", "style": "link", "height": "md",
+                "action": {"type": "message", "label": name, "text": name},
+            } for name in names)
+        else:
+            contents.append({
+                "type": "button", "style": "link", "height": "sm",
+                "action": {"type": "message", "label": "候補を検索", "text": suggested},
+            })
 
     if not contents:
         return None

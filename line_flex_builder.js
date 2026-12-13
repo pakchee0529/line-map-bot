@@ -50,6 +50,19 @@ function textRow(label, value) {
   };
 }
 
+function candidateActions(card) {
+  const valid = (name) => typeof name === 'string' && !/[\p{C}\p{Zl}\p{Zp}]/u.test(name)
+    && name.trim().length <= 300 ? name.trim() : '';
+  const first = valid(card.suggestionText);
+  if (!first || safeHttpsUrl(card.secondaryUrl)) return [];
+  const values = [first, ...(Array.isArray(card.candidates) ? card.candidates : [])].map(valid);
+  const names = [...new Set(values.filter((v) => v && v.length <= 20))].slice(0, 3);
+  if (['unresolved', 'partial'].includes(card.status) && names.length >= 2 && names[0] === first) {
+    return names.map((text) => ({ type: 'message', label: text, text }));
+  }
+  return [{ type: 'message', label: '候補を検索', text: first }];
+}
+
 function buildBody(card) {
   const theme = statusTheme(card.status);
   const contents = [
@@ -86,25 +99,26 @@ function buildBody(card) {
     contents.push(textRow(row.label, row.value));
   }
 
-  const notes = [...(card.notes || []), ...(card.warnings || [])]
-    .filter(Boolean)
-    .slice(0, 3);
-  if (notes.length) {
-    contents.push({
-      type: 'separator',
-      margin: 'md',
-      color: '#D8E1EC',
-    });
-    for (const note of notes) {
-      contents.push({
-        type: 'text',
-        text: clipText(note, 120),
-        size: 'xs',
-        color: '#5B6678',
-        wrap: true,
-        margin: 'sm',
-      });
+  const choices = candidateActions(card);
+  if (choices.length === 1) {
+    contents.push({ type: 'text', text: '候補　' + choices[0].text, size: 'sm', wrap: true, margin: 'md' });
+  }
+  const notes = new Map();
+  for (const [source, warning] of [[card.warnings, true], [card.notes, false]]) {
+    for (const item of Array.isArray(source) ? source : [source]) {
+      const text = String(item ?? '').trim();
+      if (!text || notes.has(text) || notes.size === 3) continue;
+      notes.set(text, warning);
     }
+  }
+  if (notes.size) contents.push({ type: 'separator', margin: 'md', color: '#D8E1EC' });
+  for (const [text, warning] of notes) {
+    contents.push({
+      type: 'text',
+      text: clipText((warning ? '注意　' : '') + text, 120),
+      ...(warning ? { size: 'sm', weight: 'bold', color: '#A32020' } : { size: 'xs', color: '#5B6678' }),
+      wrap: true, margin: 'sm',
+    });
   }
 
   return {
@@ -144,17 +158,10 @@ function buildFooter(card) {
         uri: secondaryUrl,
       },
     });
-  } else if (card.suggestionText) {
-    contents.push({
-      type: 'button',
-      style: 'link',
-      height: 'sm',
-      action: {
-        type: 'message',
-        label: '候補を検索',
-        text: clipText(card.suggestionText, 300),
-      },
-    });
+  } else {
+    for (const action of candidateActions(card)) {
+      contents.push({ type: 'button', style: 'link', height: 'sm', action });
+    }
   }
 
   if (!contents.length) return undefined;
